@@ -38,8 +38,8 @@ if not private:
 
 for chat_id in private:
     text = (f"Ваш chat_id: {chat_id}\n\n"
-            "Додайте його в GitHub → Settings → Таємниці та змінні → Дії → Змінні → "
-            "TELEGRAM_CHAT_ID (через кому після адреси каналу).")
+            "Покладіть його в сейф: GitHub → Settings → Таємниці та змінні → Дії → "
+            "Таємниці → новий секрет TELEGRAM_PERSONAL_CHAT_ID.")
     body = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
     urllib.request.urlopen(api + "sendMessage", data=body, timeout=30).close()
 

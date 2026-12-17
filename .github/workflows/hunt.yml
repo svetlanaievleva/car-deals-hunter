@@ -47,5 +47,6 @@ jobs:
         if: always()
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          # Канал (публічна адреса) — зі змінних; особистий чат (номер) — із сейфа.
+          TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }},${{ secrets.TELEGRAM_PERSONAL_CHAT_ID }}
         run: python3 send_telegram.py report.txt

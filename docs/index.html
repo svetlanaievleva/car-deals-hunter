@@ -78,7 +78,7 @@ const money = n => n == null ? "немає даних" : n.toLocaleString("uk-UA
 function banners() {
   const box = document.getElementById("banners");
   box.replaceChildren();
-  if (data.тест) box.append(el("div", "banner test", "🧪 ТЕСТОВИЙ РЕЖИМ: оголошення вигадані для перевірки агента, це не справжні дані AUTO.RIA."));
+  if (data.тест) box.append(el("div", "banner test", "ТЕСТОВИЙ РЕЖИМ: оголошення вигадані для перевірки агента, це не справжні дані AUTO.RIA."));
   if (data.збій) box.append(el("div", "banner fail", "⚠️ Збій під час останнього запуску: " + data.збій));
 }
 

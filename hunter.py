@@ -1,0 +1,201 @@
+"""
+АГЕНТ «Мисливець за вигідними авто» — версія 1 (без AI).
+
+Що робить простими словами:
+1. Бере оголошення (зараз — ТЕСТОВІ; коли прийде ключ — з AUTO.RIA).
+2. Відкидає вже показані (без дублів).
+3. Відкидає перекупів і шахраїв: стоп-слова і продавці з багатьма оголошеннями.
+4. Порівнює ціну з середньою ринковою -> рахує знижку -> рівень 👍 🔥 ⚠️.
+5. Позначає ризики за словами в описі ("після ДТП", "під ремонт"...).
+6. Зберігає знахідки для сторінки (docs/finds.json) і текст звіту для Telegram.
+
+Усі цифри рахує ця програма, а не AI.
+
+Запуск:
+    python3 hunter.py --test     # на тестових оголошеннях
+    python3 hunter.py            # на справжніх даних AUTO.RIA (коли буде ключ)
+"""
+
+import argparse
+import datetime
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG = os.path.join(HERE, "config.json")
+TEST_DATA = os.path.join(HERE, "data", "test_listings.json")
+SEEN = os.path.join(HERE, "data", "seen.json")
+FINDS = os.path.join(HERE, "docs", "finds.json")
+REPORT = os.path.join(HERE, "report.txt")
+
+LEVELS = {"good": "👍 Вигідно", "top": "🔥 ТОП-вигода", "suspicious": "⚠️ Підозріло"}
+
+
+def load_json(path, default):
+    if not os.path.exists(path):
+        return default
+    with open(path, encoding="utf-8") as file:
+        return json.load(file)
+
+
+def save_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False, indent=2)
+
+
+# ---------- Джерела даних ----------
+
+def source_test():
+    """Тестові оголошення і тестові ринкові ціни."""
+    data = load_json(TEST_DATA, {})
+    return data["оголошення"], data["ринкові_ціни"]
+
+
+def source_autoria(config):
+    """Справжні дані AUTO.RIA. Буде готово, коли прийде ключ."""
+    if not os.environ.get("AUTO_RIA_API_KEY"):
+        raise RuntimeError("Ключ AUTO.RIA ще не отримано (немає AUTO_RIA_API_KEY у сейфі).")
+    raise RuntimeError("Підключення до AUTO.RIA ще не побудовано — це наступний крок після отримання ключа.")
+
+
+# ---------- Логіка агента ----------
+
+def contains_any(text, words):
+    text = text.lower()
+    return [word for word in words if word in text]
+
+
+def market_price(prices, model, year):
+    for item in prices:
+        if item["модель"] == model and item["рік"] == year:
+            return item
+    return None
+
+
+def analyse(listings, prices, config, seen_ids):
+    """Повертає (знахідки, статистика). Нічого не вигадує."""
+    levels = config["рівні"]
+    finds = []
+    stats = {"перевірено": 0, "повтори": 0, "стоп_слова": 0, "перекупи": 0,
+             "без_ринкової_ціни": 0, "звичайна_ціна": 0}
+
+    for ad in listings:
+        stats["перевірено"] += 1
+
+        if ad["id"] in seen_ids:
+            stats["повтори"] += 1
+            continue
+
+        if contains_any(ad.get("опис", ""), config["стоп_слова"]):
+            stats["стоп_слова"] += 1
+            continue
+
+        seller_ads = ad.get("оголошень_продавця")
+        if seller_ads is not None and seller_ads > config["максимум_оголошень_одного_продавця"]:
+            stats["перекупи"] += 1
+            continue
+
+        market = market_price(prices, ad["модель"], ad["рік"])
+        if market is None:
+            stats["без_ринкової_ціни"] += 1
+            continue
+
+        discount = round((market["середня_usd"] - ad["ціна_usd"]) / market["середня_usd"] * 100, 1)
+        if discount >= levels["підозріло_від"]:
+            level = "suspicious"
+        elif discount >= levels["топ_від"]:
+            level = "top"
+        elif discount >= levels["вигідно_від"]:
+            level = "good"
+        else:
+            stats["звичайна_ціна"] += 1
+            continue
+
+        risks = contains_any(ad.get("опис", ""), config["слова_ризику"])
+        notes = []
+        if level == "top":
+            notes.append("перевірити ризики")
+        if level == "suspicious":
+            notes.append("ціна підозріло низька — можливі приховані пошкодження або шахрайство")
+        if market["оголошень"] < config["мінімум_оголошень_для_середньої"]:
+            notes.append(f"ринкова ціна неточна: мало даних ({market['оголошень']} оголошень)")
+
+        finds.append({
+            "id": ad["id"],
+            "модель": ad["модель"],
+            "рік": ad["рік"],
+            "ціна_usd": ad["ціна_usd"],
+            "середня_usd": market["середня_usd"],
+            "знижка_відсотків": discount,
+            "рівень": level,
+            "позначка": LEVELS[level],
+            "пробіг_км": ad.get("пробіг_км"),
+            "місто": ad.get("місто", "немає даних"),
+            "фото": ad.get("фото", ""),
+            "посилання": ad["посилання"],
+            "ризики": risks,
+            "примітки": notes,
+        })
+
+    return finds, stats
+
+
+def make_report(finds, stats, today, page_url, test_mode):
+    count = {level: sum(1 for f in finds if f["рівень"] == level) for level in LEVELS}
+    lines = []
+    if test_mode:
+        lines.append("🧪 ТЕСТОВИЙ ЗАПУСК (вигадані оголошення, не AUTO.RIA)")
+    lines.append(f"🚗 Мисливець за авто — {today}")
+    lines.append(f"Перевірено оголошень: {stats['перевірено']}")
+    lines.append(f"Знайдено: 👍 {count['good']}  🔥 {count['top']}  ⚠️ {count['suspicious']}")
+    lines.append(f"Відсіяно: стоп-слова {stats['стоп_слова']}, перекупи {stats['перекупи']}, повтори {stats['повтори']}")
+    if page_url:
+        lines.append(f"Сторінка: {page_url}")
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--test", action="store_true", help="тестові оголошення")
+    args = parser.parse_args()
+
+    config = load_json(CONFIG, {})
+    today = datetime.date.today().isoformat()
+    page_url = os.environ.get("PAGE_URL", "")
+
+    try:
+        listings, prices = source_test() if args.test else source_autoria(config)
+    except Exception as error:
+        message = f"⚠️ Мисливець за авто — {today}\nЗБІЙ: {error}\nНових знахідок сьогодні немає."
+        save_json(FINDS, {"дата": today, "тест": args.test, "збій": str(error), "знахідки": []})
+        with open(REPORT, "w", encoding="utf-8") as file:
+            file.write(message)
+        print(message)
+        sys.exit(1)
+
+    # У тестовому режимі не запам'ятовуємо показане, щоб тест можна було повторювати.
+    seen = [] if args.test else load_json(SEEN, [])
+    finds, stats = analyse(listings, prices, config, set(seen))
+
+    old = load_json(FINDS, {}).get("знахідки", []) if not args.test else []
+    for find in finds:
+        find["нове_сьогодні"] = True
+        find["дата"] = today
+    for find in old:
+        find["нове_сьогодні"] = False
+
+    save_json(FINDS, {"дата": today, "тест": args.test, "збій": None,
+                      "статистика": stats, "знахідки": finds + old})
+    if not args.test:
+        save_json(SEEN, seen + [find["id"] for find in finds])
+
+    report = make_report(finds, stats, today, page_url, args.test)
+    with open(REPORT, "w", encoding="utf-8") as file:
+        file.write(report)
+    print(report)
+
+
+if __name__ == "__main__":
+    main()

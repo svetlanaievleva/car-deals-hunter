@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Мисливець за вигідними авто</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --text:#1d2330; --muted:#667085; --line:#e3e6eb;
+          --good:#2e7d32; --top:#d84315; --sus:#b26a00; --accent:#1f5fd1; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { background:#16213a; color:#fff; padding:16px; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:4px 0 0; color:#c7cfdf; font-size:13px; }
+  .banner { margin:12px; padding:12px; border-radius:10px; font-size:14px; }
+  .banner.test { background:#fff4d6; border:1px solid #f0d58a; }
+  .banner.fail { background:#fde2e1; border:1px solid #f3a6a3; }
+  nav { display:flex; gap:6px; padding:12px 12px 0; overflow-x:auto; }
+  nav button { flex:none; border:1px solid var(--line); background:var(--card); padding:8px 12px; border-radius:20px; font-size:14px; cursor:pointer; }
+  nav button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .filters { display:flex; gap:10px; padding:12px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
+  .filters label { display:flex; flex-direction:column; gap:4px; }
+  .filters input, .filters select { padding:6px 8px; border:1px solid var(--line); border-radius:8px; font-size:14px; width:140px; }
+  main { padding:0 12px 24px; display:grid; gap:12px; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .photo.none { height:44px; }
+  .photo { height:150px; background:#dde2ea center/cover no-repeat; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:13px; }
+  .body { padding:12px; }
+  .tags { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+  .tag { font-size:12px; padding:3px 8px; border-radius:12px; background:#eef1f5; }
+  .tag.good { background:#e3f3e4; color:var(--good); }
+  .tag.top { background:#fde6dc; color:var(--top); }
+  .tag.suspicious { background:#fff1d6; color:var(--sus); }
+  .tag.new { background:#e2ebfb; color:var(--accent); }
+  h2 { margin:0 0 4px; font-size:17px; }
+  .price { font-size:20px; font-weight:700; }
+  .muted { color:var(--muted); font-size:13px; }
+  .risk { margin-top:8px; font-size:13px; background:#fff6f0; border-left:3px solid var(--top); padding:6px 8px; }
+  .row { display:flex; justify-content:space-between; align-items:center; margin-top:10px; gap:8px; }
+  .row a { color:var(--accent); font-size:14px; }
+  .row select { padding:6px; border-radius:8px; border:1px solid var(--line); font-size:13px; }
+  .empty { padding:24px; text-align:center; color:var(--muted); grid-column:1/-1; }
+  footer { padding:12px; font-size:12px; color:var(--muted); text-align:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🚗 Мисливець за вигідними авто</h1>
+  <p id="meta">Завантаження…</p>
+</header>
+<div id="banners"></div>
+<nav id="tabs">
+  <button data-tab="all" class="on">Усі</button>
+  <button data-tab="good">👍 Вигідно</button>
+  <button data-tab="top">🔥 ТОП</button>
+  <button data-tab="suspicious">⚠️ Підозріло</button>
+</nav>
+<div class="filters">
+  <label>Ціна до, $<input id="maxPrice" type="number" inputmode="numeric" placeholder="15000"></label>
+  <label>Знижка від, %<input id="minDiscount" type="number" inputmode="numeric" placeholder="15"></label>
+  <label>Статус<select id="statusFilter">
+    <option value="">усі</option><option value="none">без статусу</option>
+    <option value="wrote">написала продавцю</option><option value="no">не цікаво</option><option value="bought">купила</option>
+  </select></label>
+</div>
+<main id="list"></main>
+<footer>Дані: AUTO.RIA. Агент показує факти й ризики, а не поради. Історію авто перевіряйте за VIN самостійно.<br>Статуси зберігаються лише на цьому пристрої.</footer>
+
+<script>
+const STATUSES = { "": "— статус —", wrote: "написала продавцю", no: "не цікаво", bought: "купила" };
+let data = { знахідки: [] }, tab = "all";
+
+const statusOf = id => localStorage.getItem("status-" + id) || "";
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : null;
+const money = n => n == null ? "немає даних" : n.toLocaleString("uk-UA") + " $";
+
+function banners() {
+  const box = document.getElementById("banners");
+  box.replaceChildren();
+  if (data.тест) box.append(el("div", "banner test", "🧪 ТЕСТОВИЙ РЕЖИМ: оголошення вигадані для перевірки агента, це не справжні дані AUTO.RIA."));
+  if (data.збій) box.append(el("div", "banner fail", "⚠️ Збій під час останнього запуску: " + data.збій));
+}
+
+function card(f) {
+  const c = el("article", "card");
+  const photo = el("div", safeUrl(f.фото) ? "photo" : "photo none", safeUrl(f.фото) ? "" : "фото з'явиться зі справжніми даними");
+  if (safeUrl(f.фото)) photo.style.backgroundImage = "url(\"" + encodeURI(f.фото) + "\")";
+  c.append(photo);
+
+  const b = el("div", "body");
+  const tags = el("div", "tags");
+  tags.append(el("span", "tag " + f.рівень, f.позначка));
+  if (f.нове_сьогодні) tags.append(el("span", "tag new", "нове сьогодні"));
+  b.append(tags);
+
+  b.append(el("h2", null, f.модель + ", " + f.рік));
+  b.append(el("div", "price", money(f.ціна_usd)));
+  b.append(el("div", "muted", "Середня ринкова: " + money(f.середня_usd) + " · знижка " + f.знижка_відсотків + "%"));
+  b.append(el("div", "muted", (f.пробіг_км != null ? f.пробіг_км.toLocaleString("uk-UA") + " км" : "пробіг: немає даних") + " · " + f.місто));
+
+  const warn = [...(f.ризики || []).map(r => "слово в описі: «" + r + "»"), ...(f.примітки || [])];
+  if (warn.length) b.append(el("div", "risk", "Перевірити: " + warn.join("; ")));
+
+  const row = el("div", "row");
+  const url = safeUrl(f.посилання);
+  if (url) { const a = el("a", null, "Відкрити оригінал →"); a.href = url; a.target = "_blank"; a.rel = "noopener"; row.append(a); }
+  const sel = el("select");
+  for (const [v, t] of Object.entries(STATUSES)) { const o = el("option", null, t); o.value = v; sel.append(o); }
+  sel.value = statusOf(f.id);
+  sel.onchange = () => { localStorage.setItem("status-" + f.id, sel.value); render(); };
+  row.append(sel);
+  b.append(row);
+  c.append(b);
+  return c;
+}
+
+function render() {
+  const maxPrice = parseFloat(document.getElementById("maxPrice").value);
+  const minDiscount = parseFloat(document.getElementById("minDiscount").value);
+  const st = document.getElementById("statusFilter").value;
+  const list = document.getElementById("list");
+  const items = data.знахідки.filter(f =>
+    (tab === "all" || f.рівень === tab) &&
+    (isNaN(maxPrice) || f.ціна_usd <= maxPrice) &&
+    (isNaN(minDiscount) || f.знижка_відсотків >= minDiscount) &&
+    (st === "" || (st === "none" ? statusOf(f.id) === "" : statusOf(f.id) === st)));
+  list.replaceChildren(...(items.length ? items.map(card) : [el("div", "empty", "Знахідок за цими умовами немає.")]));
+}
+
+document.getElementById("tabs").onclick = e => {
+  if (!e.target.dataset.tab) return;
+  tab = e.target.dataset.tab;
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b === e.target));
+  render();
+};
+["maxPrice", "minDiscount", "statusFilter"].forEach(id => document.getElementById(id).oninput = render);
+
+fetch("finds.json", { cache: "no-store" })
+  .then(r => { if (!r.ok) throw new Error("файл з даними не знайдено"); return r.json(); })
+  .then(d => {
+    data = d;
+    const s = d.статистика;
+    document.getElementById("meta").textContent = "Оновлено: " + d.дата + (s ? " · перевірено " + s.перевірено + " оголошень" : "");
+    banners(); render();
+  })
+  .catch(err => {
+    document.getElementById("meta").textContent = "Не вдалося завантажити дані";
+    document.getElementById("banners").append(el("div", "banner fail", "⚠️ " + err.message));
+  });
+</script>
+</body>
+</html>

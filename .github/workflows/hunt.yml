@@ -1,0 +1,51 @@
+# Робот агента «Мисливець за вигідними авто».
+# Зараз: запуск лише вручну, на ТЕСТОВИХ оголошеннях.
+# Розклад 08:00 і справжні дані AUTO.RIA увімкнемо, коли прийде ключ.
+
+name: Мисливець за авто
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  hunt:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: 1. Взяти файли репозиторію
+        uses: actions/checkout@v4
+
+      - name: 2. Перевірити агента тестами (8 тестів)
+        run: python3 -m unittest discover tests -v
+
+      - name: 3. Знайти вигідні авто (тестові оголошення)
+        env:
+          PAGE_URL: https://svetlanaievleva.github.io/car-deals-hunter/
+        run: python3 hunter.py --test
+
+      - name: 4. Підготувати сторінку
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      - name: 5. Опублікувати сторінку
+        id: deploy
+        uses: actions/deploy-pages@v4
+
+      - name: 6. Надіслати звіт у Telegram
+        if: always()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+        run: python3 send_telegram.py report.txt

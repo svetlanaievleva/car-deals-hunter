@@ -1,6 +1,10 @@
 # Робот агента «Мисливець за вигідними авто».
 # Зараз: запуск лише вручну, на ТЕСТОВИХ оголошеннях.
 # Розклад 08:00 і справжні дані AUTO.RIA увімкнемо, коли прийде ключ.
+#
+# Дві окремі роботи (так радить GitHub):
+#   hunt   — знаходить авто, готує сторінку, надсилає звіт;
+#   deploy — публікує сторінку (запускається лише після hunt).
 
 name: Мисливець за авто
 
@@ -19,9 +23,6 @@ concurrency:
 jobs:
   hunt:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - name: 1. Взяти файли репозиторію
         uses: actions/checkout@v4
@@ -35,18 +36,25 @@ jobs:
         run: python3 hunter.py --test
 
       - name: 4. Підготувати сторінку
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: docs
 
-      - name: 5. Опублікувати сторінку
-        id: deploy
-        uses: actions/deploy-pages@v4
-
-      - name: 6. Надіслати звіт у Telegram
+      - name: 5. Надіслати звіт у Telegram
         if: always()
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           # Канал (публічна адреса) — зі змінних; особистий чат (номер) — із сейфа.
           TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }},${{ secrets.TELEGRAM_PERSONAL_CHAT_ID }}
         run: python3 send_telegram.py report.txt
+
+  deploy:
+    needs: hunt
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: 6. Опублікувати сторінку
+        id: deploy
+        uses: actions/deploy-pages@v5

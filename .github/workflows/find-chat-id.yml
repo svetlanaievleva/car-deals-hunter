@@ -1,0 +1,19 @@
+# Помічник: бот надсилає вам у особистий чат ваш chat_id.
+# Запуск лише вручну. Номер у журнал не друкується.
+
+name: Дізнатися мій chat_id
+
+on:
+  workflow_dispatch:
+
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 1. Взяти файли репозиторію
+        uses: actions/checkout@v4
+
+      - name: 2. Знайти особистий чат і надіслати номер
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: python3 find_chat_id.py

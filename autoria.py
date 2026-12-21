@@ -25,8 +25,8 @@ import urllib.request
 
 BASE = "https://developers.ria.com/auto"
 SITE = "https://auto.ria.com"
-MAX_INFO_PER_RUN = 250
-PAUSE_SECONDS = 1.5  # пауза між запитами, щоб не перевищувати ліміт RIA
+MAX_INFO_PER_RUN = 60  # подробиць за один запуск (по ~20 на модель); ліміт RIA невідомий, береженося
+PAUSE_SECONDS = 3  # пауза між запитами, щоб не перевищувати ліміт RIA
 
 
 class RateLimited(Exception):
@@ -53,6 +53,9 @@ class Ria:
                     return json.load(answer)
             except urllib.error.HTTPError as error:
                 if error.code == 429:
+                    hints = {k: v for k, v in error.headers.items()
+                             if "limit" in k.lower() or "retry" in k.lower()}
+                    print(f"RIA: що каже сервер про ліміт: {hints or 'нічого'}")
                     if attempt == 1:
                         print(f"RIA: ліміт запитів (429) після {self.requests} запитів — чекаю 60 с і пробую ще раз")
                         time.sleep(60)
@@ -160,6 +163,7 @@ def fetch(config, checked):
                 "category_id": 1, "marka_id[0]": mark, "model_id[0]": model,
                 "s_yers[0]": search["рік_від"], "price_do": search["бюджет_usd"], "currency": 1,
                 "state[0]": region, "countpage": 100, "page": page,
+                "order_by": 2,  # спершу дешевші — саме серед них вигідні
             })
             found = ((result.get("result") or {}).get("search_result") or {})
             batch = found.get("ids") or []
@@ -170,13 +174,18 @@ def fetch(config, checked):
         log["знайдено_пошуком"] += len(ids)
 
         years = set()
+        model_budget = MAX_INFO_PER_RUN // len(search["моделі"])
         for auto_id in ids:
+            if model_budget <= 0 and auto_id not in checked:
+                log["відкладено_на_завтра"] += 1
+                continue
             if auto_id in checked:
                 continue
             if budget <= 0:
                 log["відкладено_на_завтра"] += 1
                 continue
             budget -= 1
+            model_budget -= 1
             try:
                 info = ria.get("/info", {"auto_id": auto_id})
             except RateLimited:

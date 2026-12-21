@@ -1,6 +1,5 @@
 # Робот агента «Мисливець за вигідними авто».
-# Зараз: запуск лише вручну, на ТЕСТОВИХ оголошеннях.
-# Розклад 08:00 і справжні дані AUTO.RIA увімкнемо, коли прийде ключ.
+# Справжні дані AUTO.RIA. Щодня о 08:00 за Києвом (06:00 UTC; влітку буде 09:00) + ручний запуск.
 #
 # Дві окремі роботи (так радить GitHub):
 #   hunt   — знаходить авто, готує сторінку, надсилає звіт;
@@ -10,9 +9,11 @@ name: Мисливець за авто
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * *"
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -27,13 +28,22 @@ jobs:
       - name: 1. Взяти файли репозиторію
         uses: actions/checkout@v4
 
-      - name: 2. Перевірити агента тестами (8 тестів)
+      - name: 2. Перевірити агента тестами (10 тестів)
         run: python3 -m unittest discover tests -v
 
-      - name: 3. Знайти вигідні авто (тестові оголошення)
+      - name: 3. Знайти вигідні авто (AUTO.RIA)
         env:
           PAGE_URL: https://svetlanaievleva.github.io/car-deals-hunter/
-        run: python3 hunter.py --test
+          AUTO_RIA_API_KEY: ${{ secrets.AUTO_RIA_API_KEY }}
+        run: python3 hunter.py
+
+      - name: 3а. Запам'ятати перевірене (щоб завтра не було дублів)
+        if: always()
+        run: |
+          git config user.name "car-deals-hunter-bot"
+          git config user.email "svetlanaievleva@users.noreply.github.com"
+          git add data/seen.json data/checked.json docs/finds.json 2>/dev/null || true
+          git diff --cached --quiet || (git commit -m "Мисливець: дані за $(date +%F)" && git push)
 
       - name: 4. Підготувати сторінку
         uses: actions/upload-pages-artifact@v5

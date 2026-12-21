@@ -2,7 +2,7 @@
 АГЕНТ «Мисливець за вигідними авто» — версія 1 (без AI).
 
 Що робить простими словами:
-1. Бере оголошення (зараз — ТЕСТОВІ; коли прийде ключ — з AUTO.RIA).
+1. Бере оголошення з AUTO.RIA (або ТЕСТОВІ з ключем --test).
 2. Відкидає вже показані (без дублів).
 3. Відкидає перекупів і шахраїв: стоп-слова і продавці з багатьма оголошеннями.
 4. Порівнює ціну з середньою ринковою -> рахує знижку -> рівень 👍 🔥 ⚠️.
@@ -13,7 +13,7 @@
 
 Запуск:
     python3 hunter.py --test     # на тестових оголошеннях
-    python3 hunter.py            # на справжніх даних AUTO.RIA (коли буде ключ)
+    python3 hunter.py            # на справжніх даних AUTO.RIA
 """
 
 import argparse
@@ -26,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, "config.json")
 TEST_DATA = os.path.join(HERE, "data", "test_listings.json")
 SEEN = os.path.join(HERE, "data", "seen.json")
+CHECKED = os.path.join(HERE, "data", "checked.json")
 FINDS = os.path.join(HERE, "docs", "finds.json")
 REPORT = os.path.join(HERE, "report.txt")
 
@@ -54,10 +55,13 @@ def source_test():
 
 
 def source_autoria(config):
-    """Справжні дані AUTO.RIA. Буде готово, коли прийде ключ."""
-    if not os.environ.get("AUTO_RIA_API_KEY"):
-        raise RuntimeError("Ключ AUTO.RIA ще не отримано (немає AUTO_RIA_API_KEY у сейфі).")
-    raise RuntimeError("Підключення до AUTO.RIA ще не побудовано — це наступний крок після отримання ключа.")
+    """Справжні дані AUTO.RIA (див. autoria.py). Запам'ятовує перевірені оголошення."""
+    import autoria
+    checked = load_json(CHECKED, {})
+    listings, prices, log = autoria.fetch(config, checked)
+    save_json(CHECKED, checked)
+    print("Журнал AUTO.RIA:", json.dumps(log, ensure_ascii=False))
+    return listings, prices, log
 
 
 # ---------- Логіка агента ----------
@@ -119,6 +123,7 @@ def analyse(listings, prices, config, seen_ids):
             notes.append("перевірити ризики")
         if level == "suspicious":
             notes.append("ціна підозріло низька — можливі приховані пошкодження або шахрайство")
+        notes += ad.get("мітки", [])
         if market["оголошень"] < config["мінімум_оголошень_для_середньої"]:
             notes.append(f"ринкова ціна неточна: мало даних ({market['оголошень']} оголошень)")
 
@@ -142,7 +147,7 @@ def analyse(listings, prices, config, seen_ids):
     return finds, stats
 
 
-def make_report(finds, stats, today, page_url, test_mode):
+def make_report(finds, stats, today, page_url, test_mode, log=None):
     count = {level: sum(1 for f in finds if f["рівень"] == level) for level in LEVELS}
     lines = []
     if test_mode:
@@ -151,6 +156,9 @@ def make_report(finds, stats, today, page_url, test_mode):
     lines.append(f"Перевірено оголошень: {stats['перевірено']}")
     lines.append(f"Знайдено: 👍 {count['good']}  🔥 {count['top']}  ⚠️ {count['suspicious']}")
     lines.append(f"Відсіяно: стоп-слова {stats['стоп_слова']}, перекупи {stats['перекупи']}, повтори {stats['повтори']}")
+    if log:
+        lines.append(f"AUTO.RIA: знайдено пошуком {log['знайдено_пошуком']}, нових перевірено {log['нових_перевірено']}"
+                     + (f", відкладено на завтра {log['відкладено_на_завтра']}" if log["відкладено_на_завтра"] else ""))
     if page_url:
         lines.append(f"Сторінка: {page_url}")
     return "\n".join(lines)
@@ -166,7 +174,11 @@ def main():
     page_url = os.environ.get("PAGE_URL", "")
 
     try:
-        listings, prices = source_test() if args.test else source_autoria(config)
+        if args.test:
+            listings, prices = source_test()
+            log = None
+        else:
+            listings, prices, log = source_autoria(config)
     except Exception as error:
         message = f"⚠️ Мисливець за авто — {today}\nЗБІЙ: {error}\nНових знахідок сьогодні немає."
         save_json(FINDS, {"дата": today, "тест": args.test, "збій": str(error), "знахідки": []})
@@ -191,7 +203,7 @@ def main():
     if not args.test:
         save_json(SEEN, seen + [find["id"] for find in finds])
 
-    report = make_report(finds, stats, today, page_url, args.test)
+    report = make_report(finds, stats, today, page_url, args.test, log)
     with open(REPORT, "w", encoding="utf-8") as file:
         file.write(report)
     print(report)

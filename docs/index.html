@@ -84,7 +84,7 @@ function banners() {
 
 function card(f) {
   const c = el("article", "card");
-  const photo = el("div", safeUrl(f.фото) ? "photo" : "photo none", safeUrl(f.фото) ? "" : "фото з'явиться зі справжніми даними");
+  const photo = el("div", safeUrl(f.фото) ? "photo" : "photo none", safeUrl(f.фото) ? "" : "фото — в оголошенні");
   if (safeUrl(f.фото)) photo.style.backgroundImage = "url(\"" + encodeURI(f.фото) + "\")";
   c.append(photo);
 

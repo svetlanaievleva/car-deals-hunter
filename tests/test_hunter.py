@@ -1,5 +1,5 @@
 """
-Тести агента — 6 перевірок з ТЗ (розділ 7) + 2 додаткові.
+Тести агента — 6 перевірок з ТЗ (розділ 7) + 2 додаткові + 2 для AUTO.RIA.
 Запуск:  python3 -m unittest discover tests -v
 """
 
@@ -66,3 +66,40 @@ class TestHunter(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAutoRia(unittest.TestCase):
+    """Перевірка перекладу оголошення AUTO.RIA (на вигаданому прикладі, без мережі)."""
+
+    def setUp(self):
+        import autoria
+        self.autoria = autoria
+        self.info = {
+            "USD": 9100, "linkToView": "/auto_ford_fusion_1.html", "userId": 5, "dealer": {"id": 0},
+            "autoData": {"autoId": 1, "year": 2017, "raceInt": 120, "gearboxName": "Автомат",
+                         "fuelName": "Бензин, 1.5 л.", "isSold": False, "description": "Авто з США"},
+            "autoInfoBar": {"damage": True, "custom": False, "abroad": False},
+            "technicalCondition": {"id": 2, "title": "Професійно відремонтовані пошкодження"},
+        }
+        self.search = CONFIG["пошук"]
+
+    def test_9_mitky_ryzyku_i_ssha(self):
+        """Позначка «пошкоджене», стан і згадка США потрапляють у мітки"""
+        ad = self.autoria.convert(self.info, "Ford Fusion")
+        self.assertEqual(ad["пробіг_км"], 120000)
+        self.assertTrue(any("пошкоджене" in m for m in ad["мітки"]))
+        self.assertTrue(any("США" in m for m in ad["мітки"]))
+        self.assertIsNone(self.autoria.fits(ad, self.search))
+
+    def test_10_vidsiv_za_tz(self):
+        """Механіка, дизель, нерозмитнене, великий пробіг — відсіюються"""
+        for field, value, reason in (("gearboxName", "Ручна / Механіка", "коробка"),
+                                     ("fuelName", "Дизель, 2.0 л.", "пальне"),
+                                     ("raceInt", 200, "пробіг")):
+            info = json.loads(json.dumps(self.info))
+            info["autoData"][field] = value
+            self.assertEqual(self.autoria.fits(self.autoria.convert(info, "Ford Fusion"), self.search), reason)
+        info = json.loads(json.dumps(self.info))
+        info["autoInfoBar"]["custom"] = True
+        self.assertEqual(self.autoria.fits(self.autoria.convert(info, "Ford Fusion"), self.search),
+                         "не розмитнене / за кордоном")

@@ -18,6 +18,7 @@
 
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +26,11 @@ import urllib.request
 BASE = "https://developers.ria.com/auto"
 SITE = "https://auto.ria.com"
 MAX_INFO_PER_RUN = 250
+PAUSE_SECONDS = 1.5  # пауза між запитами, щоб не перевищувати ліміт RIA
+
+
+class RateLimited(Exception):
+    """RIA каже «забагато запитів» (429)."""
 AUTOMATIC = ("автомат", "типтронік", "варіатор", "робот")
 USA_WORDS = ("сша", "usa", "америк", "copart", "iaai", "аукціон")
 
@@ -38,14 +44,22 @@ class Ria:
         params = dict(params or {})
         params["api_key"] = self.key
         url = f"{BASE}{path}?{urllib.parse.urlencode(params, doseq=True)}"
-        self.requests += 1
         request = urllib.request.Request(url, headers={"User-Agent": "car-deals-hunter"})
-        try:
-            with urllib.request.urlopen(request, timeout=60) as answer:
-                return json.load(answer)
-        except urllib.error.HTTPError as error:
-            # Ключ у тексті помилки не показуємо.
-            raise RuntimeError(f"AUTO.RIA відповіла помилкою {error.code} на запит {path}") from None
+        for attempt in (1, 2):
+            time.sleep(PAUSE_SECONDS)
+            self.requests += 1
+            try:
+                with urllib.request.urlopen(request, timeout=60) as answer:
+                    return json.load(answer)
+            except urllib.error.HTTPError as error:
+                if error.code == 429:
+                    if attempt == 1:
+                        print(f"RIA: ліміт запитів (429) після {self.requests} запитів — чекаю 60 с і пробую ще раз")
+                        time.sleep(60)
+                        continue
+                    raise RateLimited("AUTO.RIA: ліміт запитів (429), спробуємо завтра") from None
+                # Ключ у тексті помилки не показуємо.
+                raise RuntimeError(f"AUTO.RIA відповіла помилкою {error.code} на запит {path}") from None
 
 
 def find_value(items, name):
@@ -122,7 +136,8 @@ def fetch(config, checked):
         raise RuntimeError("Ключ AUTO.RIA не знайдено (немає AUTO_RIA_API_KEY у сейфі).")
     ria = Ria(key)
     search = config["пошук"]
-    log = {"знайдено_пошуком": 0, "нових_перевірено": 0, "відкинуто": {}, "відкладено_на_завтра": 0}
+    log = {"знайдено_пошуком": 0, "нових_перевірено": 0, "відкинуто": {}, "відкладено_на_завтра": 0,
+           "ліміт_RIA": False}
 
     marks = ria.get("/categories/1/marks")
     states = ria.get("/states")
@@ -162,7 +177,13 @@ def fetch(config, checked):
                 log["відкладено_на_завтра"] += 1
                 continue
             budget -= 1
-            info = ria.get("/info", {"auto_id": auto_id})
+            try:
+                info = ria.get("/info", {"auto_id": auto_id})
+            except RateLimited:
+                log["ліміт_RIA"] = True
+                budget = 0
+                log["відкладено_на_завтра"] += 1
+                continue
             ad = convert(info, full_name)
             log["нових_перевірено"] += 1
             reason = fits(ad, search)
@@ -174,7 +195,11 @@ def fetch(config, checked):
             years.add(ad["рік"])
 
         for year in sorted(years):
-            avg = ria.get("/average_price", {"marka_id": mark, "model_id": model, "yers": year})
+            try:
+                avg = ria.get("/average_price", {"marka_id": mark, "model_id": model, "yers": year})
+            except RateLimited:
+                log["ліміт_RIA"] = True
+                continue
             mean = avg.get("interQuartileMean") or avg.get("arithmeticMean")
             if mean:
                 prices.append({"модель": full_name, "рік": year,

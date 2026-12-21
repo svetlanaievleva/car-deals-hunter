@@ -159,6 +159,8 @@ def make_report(finds, stats, today, page_url, test_mode, log=None):
     if log:
         lines.append(f"AUTO.RIA: знайдено пошуком {log['знайдено_пошуком']}, нових перевірено {log['нових_перевірено']}"
                      + (f", відкладено на завтра {log['відкладено_на_завтра']}" if log["відкладено_на_завтра"] else ""))
+        if log.get("ліміт_RIA"):
+            lines.append("⚠️ Досягнуто ліміту запитів AUTO.RIA — решту оголошень агент перевірить у наступні дні.")
     if page_url:
         lines.append(f"Сторінка: {page_url}")
     return "\n".join(lines)

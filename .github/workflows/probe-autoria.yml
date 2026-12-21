@@ -1,0 +1,15 @@
+# ПРОБНИЙ ЗАПУСК: перевірити ключ AUTO.RIA і подивитися, які поля є в оголошеннях.
+name: Проба AUTO.RIA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Перевірити ключ і поля
+        env:
+          AUTO_RIA_API_KEY: ${{ secrets.AUTO_RIA_API_KEY }}
+        run: python3 tools/probe_autoria.py

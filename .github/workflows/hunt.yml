@@ -42,7 +42,9 @@ jobs:
         run: |
           git config user.name "car-deals-hunter-bot"
           git config user.email "svetlanaievleva@users.noreply.github.com"
-          git add data/seen.json data/checked.json docs/finds.json 2>/dev/null || true
+          for f in data/seen.json data/checked.json data/ria_memory.json docs/finds.json; do
+            [ -f "$f" ] && git add "$f"
+          done
           git diff --cached --quiet || (git commit -m "Мисливець: дані за $(date +%F)" && git push)
 
       - name: 4. Підготувати сторінку

@@ -27,6 +27,7 @@ CONFIG = os.path.join(HERE, "config.json")
 TEST_DATA = os.path.join(HERE, "data", "test_listings.json")
 SEEN = os.path.join(HERE, "data", "seen.json")
 CHECKED = os.path.join(HERE, "data", "checked.json")
+RIA_MEMORY = os.path.join(HERE, "data", "ria_memory.json")
 FINDS = os.path.join(HERE, "docs", "finds.json")
 REPORT = os.path.join(HERE, "report.txt")
 
@@ -58,8 +59,12 @@ def source_autoria(config):
     """Справжні дані AUTO.RIA (див. autoria.py). Запам'ятовує перевірені оголошення."""
     import autoria
     checked = load_json(CHECKED, {})
-    listings, prices, log = autoria.fetch(config, checked)
-    save_json(CHECKED, checked)
+    memory = load_json(RIA_MEMORY, {})
+    try:
+        listings, prices, log = autoria.fetch(config, checked, memory)
+    finally:
+        save_json(CHECKED, checked)  # зберігаємо перевірене навіть при збої
+        save_json(RIA_MEMORY, memory)
     print("Журнал AUTO.RIA:", json.dumps(log, ensure_ascii=False))
     return listings, prices, log
 

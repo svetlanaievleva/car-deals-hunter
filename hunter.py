@@ -199,6 +199,8 @@ def main():
     finds, stats = analyse(listings, prices, config, set(seen))
 
     old = load_json(FINDS, {}).get("знахідки", []) if not args.test else []
+    # Старі знахідки — лише справжні (id AUTO.RIA «ria-…»), тестові ніколи не змішуємо зі справжніми.
+    old = [f for f in old if str(f.get("id", "")).startswith("ria-")]
     for find in finds:
         find["нове_сьогодні"] = True
         find["дата"] = today

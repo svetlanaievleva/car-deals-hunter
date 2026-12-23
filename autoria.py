@@ -175,6 +175,12 @@ def fetch(config, checked, memory):
                 "category_id": 1, "marka_id[0]": mark, "model_id[0]": model,
                 "s_yers[0]": search["рік_від"], "price_do": search["бюджет_usd"], "currency": 1,
                 "state[0]": region, "countpage": 100, "order_by": 2,  # спершу дешевші
+                # Фільтри перевірено пробою 23.12.2026 (Fusion: 324 → 87 з пробігом ≤150 тис.):
+                "raceTo": search["пробіг_до_км"] // 1000,   # пробіг, тис. км
+                "type[0]": 1,                                 # пальне: бензин
+                # коробка: 2 = автомат (перевірено); 3–5 — інші автоматичні типи, точно не перевірено,
+                # тому остаточну перевірку коробки все одно робить fits().
+                "gearbox[0]": 2, "gearbox[1]": 3, "gearbox[2]": 4, "gearbox[3]": 5,
             })
             found = ((result.get("result") or {}).get("search_result") or {})
             ids = [str(i) for i in found.get("ids") or []]

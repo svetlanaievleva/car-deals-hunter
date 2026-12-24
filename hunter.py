@@ -172,7 +172,9 @@ def make_report(finds, stats, today, page_url, test_mode, log=None):
         if log.get("без_ринкової_ціни"):
             lines.append(f"Без ринкової ціни (AUTO.RIA не має даних): {log['без_ринкової_ціни']}")
         waiting = log.get("відкладено_на_завтра", 0) + log.get("чекають_оцінки", 0)
-        if waiting:
+        if log.get("ліміт_RIA"):
+            lines.append("⏳ Частину моделей не встигли переглянути через ліміт — черга продовжиться завтра.")
+        elif waiting:
             lines.append(f"⏳ Чекають наступних днів (ліміт безкоштовного тарифу): {waiting}")
         if log.get("ліміт_RIA"):
             lines.append("ℹ️ Досягнуто годинного ліміту AUTO.RIA — це нормально, решту агент перевірить завтра.")
@@ -194,6 +196,8 @@ def record_run(result, log=None):
                       "нових_перевірено": log.get("нових_перевірено", 0),
                       "відкинуто": sum(log.get("відкинуто", {}).values()),
                       "черга": log.get("відкладено_на_завтра", 0) + log.get("чекають_оцінки", 0)})
+        if log.get("ліміт_RIA"):  # ліміт обірвав пошук — розмір черги невідомий, не вводимо Ревізора в оману
+            entry.pop("черга")
     runs = load_json(RUNS, [])
     runs.append(entry)
     save_json(RUNS, runs[-400:])

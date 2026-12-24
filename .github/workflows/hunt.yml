@@ -74,8 +74,9 @@ jobs:
         if: always() && hashFiles('skip.flag') == ''
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          # Канал (публічна адреса) — зі змінних; особистий чат (номер) — із сейфа.
-          TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }},${{ secrets.TELEGRAM_PERSONAL_CHAT_ID }}
+          # Канал — звіт і знахідки; особистий чат (номер із сейфа) — лише тривоги.
+          TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          TELEGRAM_ALERT_CHAT_ID: ${{ secrets.TELEGRAM_PERSONAL_CHAT_ID }}
         run: python3 send_telegram.py report.txt
 
   deploy:

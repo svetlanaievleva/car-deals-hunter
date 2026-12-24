@@ -4,10 +4,10 @@
 
 Налаштування:
 - TELEGRAM_BOT_TOKEN — пароль бота (сейф Secrets);
-- TELEGRAM_CHAT_ID   — куди надсилати. Можна кілька адрес через кому.
-                       Робот складає її з двох частин:
-                       адреса каналу (Variables) + номер особистого чату (Secrets:
-                       TELEGRAM_PERSONAL_CHAT_ID). Порожні частини пропускаються.
+- TELEGRAM_CHAT_ID   — канал: щоденний звіт і знахідки (Variables). Можна кілька адрес через кому.
+- TELEGRAM_ALERT_CHAT_ID — особистий чат Світлани (Secrets: TELEGRAM_PERSONAL_CHAT_ID):
+                       сюди — ЛИШЕ ТРИВОГИ (збій агента або зауваження Ревізора).
+                       Усе гаразд — в особистий чат нічого не приходить (рішення Світлани 24.12).
 
 Фото беремо з посилання, яке дає офіційний API AUTO.RIA, і надсилаємо файлом
 (так Telegram надійно показує його в стрічці). Немає фото — пост без фото.
@@ -141,6 +141,18 @@ def main():
             failed += 1
             print(f"Адреса {number} з {len(chats)}: ПОМИЛКА від Telegram ({error.code}):",
                   json.load(error).get("description", ""))
+    alert_chat = os.environ.get("TELEGRAM_ALERT_CHAT_ID", "").strip()
+    revizor = data.get("ревізор") or {}
+    if alert_chat and (data.get("збій") or revizor.get("гаразд") is False):
+        alert = "🚨 Тривога: Мисливець за авто\n\n" + text
+        try:
+            send_text(token, alert_chat, alert)
+            print("Тривогу надіслано в особистий чат.")
+        except urllib.error.HTTPError as error:
+            failed += 1
+            print(f"Тривога: ПОМИЛКА від Telegram ({error.code}):", json.load(error).get("description", ""))
+    elif alert_chat:
+        print("Усе гаразд — в особистий чат нічого не надсилаю.")
     return 1 if failed else 0
 
 

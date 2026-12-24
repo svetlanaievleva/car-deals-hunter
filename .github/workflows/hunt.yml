@@ -1,5 +1,8 @@
 # Робот агента «Мисливець за вигідними авто».
 # Справжні дані AUTO.RIA. Щодня о 07:47 за Києвом (05:47 UTC; влітку буде 08:47) + ручний запуск.
+# GitHub часто запускає розклад із запізненням на години, тому є запасний запуск:
+# щоранковий помічник Claude (після SPACE TODAY) запускає цей робот із force=false.
+# Другий запуск за день сам пропускається (SKIP_IF_DONE) і не витрачає ліміт AUTO.RIA.
 #
 # Дві окремі роботи (так радить GitHub):
 #   hunt   — знаходить авто, готує сторінку, надсилає звіт;
@@ -9,6 +12,11 @@ name: Мисливець за авто
 
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Запустити, навіть якщо сьогодні вже був успішний запуск"
+        type: boolean
+        default: true
   schedule:
     - cron: "47 5 * * *"   # 07:47 за Києвом: «некругла» хвилина, бо о :00 GitHub часто пропускає запуски
 
@@ -28,13 +36,14 @@ jobs:
       - name: 1. Взяти файли репозиторію
         uses: actions/checkout@v4
 
-      - name: 2. Перевірити агента тестами (10 тестів)
+      - name: 2. Перевірити агента тестами
         run: python3 -m unittest discover tests -v
 
       - name: 3. Знайти вигідні авто (AUTO.RIA)
         env:
           PAGE_URL: https://svetlanaievleva.github.io/car-deals-hunter/
           AUTO_RIA_API_KEY: ${{ secrets.AUTO_RIA_API_KEY }}
+          SKIP_IF_DONE: ${{ (github.event_name == 'schedule' || inputs.force == false) && '1' || '0' }}
         run: python3 hunter.py
 
       - name: 3а. Запам'ятати перевірене (щоб завтра не було дублів)
@@ -52,8 +61,8 @@ jobs:
         with:
           path: docs
 
-      - name: 5. Надіслати звіт у Telegram
-        if: always()
+      - name: 5. Надіслати звіт і знахідки з фото в Telegram
+        if: always() && hashFiles('skip.flag') == ''
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           # Канал (публічна адреса) — зі змінних; особистий чат (номер) — із сейфа.

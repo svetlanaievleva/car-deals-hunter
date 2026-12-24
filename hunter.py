@@ -30,6 +30,7 @@ CHECKED = os.path.join(HERE, "data", "checked.json")
 RIA_MEMORY = os.path.join(HERE, "data", "ria_memory.json")
 FINDS = os.path.join(HERE, "docs", "finds.json")
 REPORT = os.path.join(HERE, "report.txt")
+SKIP_FLAG = os.path.join(HERE, "skip.flag")  # «сьогодні вже відпрацював» -> Telegram не надсилає
 
 LEVELS = {"good": "👍 Вигідно", "top": "🔥 ТОП-вигода", "suspicious": "⚠️ Підозріло"}
 
@@ -158,17 +159,33 @@ def make_report(finds, stats, today, page_url, test_mode, log=None):
     if test_mode:
         lines.append("🧪 ТЕСТОВИЙ ЗАПУСК (вигадані оголошення, не AUTO.RIA)")
     lines.append(f"🚗 Мисливець за авто — {today}")
-    lines.append(f"Перевірено оголошень: {stats['перевірено']}")
+    if log:
+        lines.append(f"🔎 На AUTO.RIA за вашими умовами: {log['знайдено_пошуком']} оголошень")
+        rejected = sum(log["відкинуто"].values())
+        lines.append(f"🧐 Сьогодні детально перевірено нових: {log['нових_перевірено']}"
+                     + (f" (не підійшли за ТЗ: {rejected})" if rejected else ""))
+    lines.append(f"Оцінено за ринковою ціною: {stats['перевірено']}")
     lines.append(f"Знайдено: 👍 {count['good']}  🔥 {count['top']}  ⚠️ {count['suspicious']}")
     lines.append(f"Відсіяно: стоп-слова {stats['стоп_слова']}, перекупи {stats['перекупи']}, повтори {stats['повтори']}")
     if log:
-        lines.append(f"AUTO.RIA: знайдено пошуком {log['знайдено_пошуком']}, нових перевірено {log['нових_перевірено']}"
-                     + (f", відкладено на завтра {log['відкладено_на_завтра']}" if log["відкладено_на_завтра"] else ""))
+        if log.get("без_ринкової_ціни"):
+            lines.append(f"Без ринкової ціни (AUTO.RIA не має даних): {log['без_ринкової_ціни']}")
+        waiting = log.get("відкладено_на_завтра", 0) + log.get("чекають_оцінки", 0)
+        if waiting:
+            lines.append(f"⏳ Чекають наступних днів (ліміт безкоштовного тарифу): {waiting}")
         if log.get("ліміт_RIA"):
-            lines.append("⚠️ Досягнуто ліміту запитів AUTO.RIA — решту оголошень агент перевірить у наступні дні.")
+            lines.append("ℹ️ Досягнуто годинного ліміту AUTO.RIA — це нормально, решту агент перевірить завтра.")
+        for problem in log.get("помилки", []):
+            lines.append(f"⚠️ Частковий збій: {problem}")
     if page_url:
         lines.append(f"Сторінка: {page_url}")
     return "\n".join(lines)
+
+
+def already_done_today(today):
+    """Чи був сьогодні вже успішний запуск (щоб запасний запуск не витрачав ліміт удруге)."""
+    data = load_json(FINDS, {})
+    return data.get("дата") == today and not data.get("збій") and not data.get("тест")
 
 
 def main():
@@ -180,6 +197,11 @@ def main():
     today = datetime.date.today().isoformat()
     page_url = os.environ.get("PAGE_URL", "")
 
+    if not args.test and os.environ.get("SKIP_IF_DONE") == "1" and already_done_today(today):
+        print("Сьогодні агент уже успішно відпрацював — повторний запуск пропущено (ліміт не витрачено).")
+        open(SKIP_FLAG, "w").close()
+        return
+
     try:
         if args.test:
             listings, prices = source_test()
@@ -187,8 +209,12 @@ def main():
         else:
             listings, prices, log = source_autoria(config)
     except Exception as error:
-        message = f"⚠️ Мисливець за авто — {today}\nЗБІЙ: {error}\nНових знахідок сьогодні немає."
-        save_json(FINDS, {"дата": today, "тест": args.test, "збій": str(error), "знахідки": []})
+        message = f"⚠️ Мисливець за авто — {today}\nЗБІЙ: {error}\nНових знахідок сьогодні немає. Попередні знахідки на сторінці збережено."
+        # Попередні справжні знахідки НЕ стираємо — лише показуємо плашку про збій.
+        old = [f for f in load_json(FINDS, {}).get("знахідки", []) if str(f.get("id", "")).startswith("ria-")]
+        for find in old:
+            find["нове_сьогодні"] = False
+        save_json(FINDS, {"дата": today, "тест": args.test, "збій": str(error), "знахідки": old})
         with open(REPORT, "w", encoding="utf-8") as file:
             file.write(message)
         print(message)

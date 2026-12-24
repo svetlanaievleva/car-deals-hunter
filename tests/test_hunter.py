@@ -1,5 +1,5 @@
 """
-Тести агента — 6 перевірок з ТЗ (розділ 7) + 2 додаткові + 6 для AUTO.RIA і Telegram.
+Тести агента — 6 перевірок з ТЗ (розділ 7) + 2 додаткові + 6 для AUTO.RIA і Telegram + 5 для Ревізора.
 Запуск:  python3 -m unittest discover tests -v
 """
 
@@ -181,6 +181,58 @@ class TestReliability(unittest.TestCase):
         info = dict(self.sample, photoData={"seoLinkM": "https://cdn.riastatic.com/x.jpg"})
         self.assertEqual(self.autoria.convert(info, "Ford Fusion")["фото"], "https://cdn.riastatic.com/x.jpg")
         self.assertEqual(self.autoria.convert(self.sample, "Ford Fusion")["фото"], "")
+
+
+class TestRevizor(unittest.TestCase):
+    """Ревізор: 5 перевірок без запитів до AUTO.RIA."""
+
+    def setUp(self):
+        import datetime
+        import revizor
+        self.r, self.dt = revizor, datetime
+        self.today = datetime.date(2026, 12, 25)
+        self.morning = datetime.datetime(2026, 12, 25, 5, 50, tzinfo=datetime.timezone.utc)
+        self.good = {"id": "ria-1", "ціна_usd": 7500, "середня_usd": 12065, "знижка_відсотків": 37.8,
+                     "рівень": "top"}
+        self.runs = [{"дата": "2026-12-24", "час_utc": "05:50", "результат": "успіх", "запитів": 25},
+                     {"дата": "2026-12-25", "час_utc": "05:50", "результат": "успіх", "запитів": 25,
+                      "знайдено_пошуком": 100, "нових_перевірено": 15, "відкинуто": 3, "черга": 50}]
+
+    def audit(self, runs=None, finds=None, now=None, files=()):
+        return self.r.audit(self.runs if runs is None else runs,
+                            {"знахідки": [self.good]} if finds is None else finds,
+                            CONFIG, self.today, now or self.morning, files)
+
+    def test_15_vse_harazd(self):
+        line, problems = self.audit()
+        self.assertEqual(problems, [])
+        self.assertIn("усе гаразд", line)
+        self.assertIn("50/1000", line)
+
+    def test_16_biudzhet(self):
+        runs = self.runs + [{"дата": "2026-12-25", "час_utc": "06:00", "результат": "успіх", "запитів": 880}]
+        line, problems = self.audit(runs)
+        self.assertTrue(any("💰" in p for p in problems))
+
+    def test_17_rozklad(self):
+        runs = [{"дата": "2026-12-23", "час_utc": "05:50", "результат": "успіх", "запитів": 1},
+                dict(self.runs[1], час_utc="12:48")]  # 24.12 не було, 25.12 запізнився
+        line, problems = self.audit(runs)
+        self.assertTrue(any("учора" in p for p in problems))
+        self.assertTrue(any("запізнився" in p for p in problems))
+
+    def test_18_pererakhunok(self):
+        bad = dict(self.good, знижка_відсотків=10.0, рівень="good")
+        line, problems = self.audit(finds={"знахідки": [bad]})
+        self.assertTrue(any("🧮" in p for p in problems))
+
+    def test_19_osobysti_dani(self):
+        import tempfile
+        path = os.path.join(tempfile.mkdtemp(), "x.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('{"опис": "дзвоніть 0671234567"}')
+        line, problems = self.audit(finds={"тест": True, "знахідки": [dict(self.good, id="t1")]}, files=[path])
+        self.assertEqual(sum("🔒" in p for p in problems), 3)
 
 
 if __name__ == "__main__":

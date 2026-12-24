@@ -41,6 +41,8 @@
   .row select { padding:6px; border-radius:8px; border:1px solid var(--line); font-size:13px; }
   .empty { padding:24px; text-align:center; color:var(--muted); grid-column:1/-1; }
   footer { padding:12px; font-size:12px; color:var(--muted); text-align:center; }
+  .banner.ok { background: #e8f5e9; color: #1b5e20; white-space: pre-line; }
+  .banner.fail { white-space: pre-line; }
 </style>
 </head>
 <body>
@@ -80,6 +82,7 @@ function banners() {
   box.replaceChildren();
   if (data.тест) box.append(el("div", "banner test", "ТЕСТОВИЙ РЕЖИМ: оголошення вигадані для перевірки агента, це не справжні дані AUTO.RIA."));
   if (data.збій) box.append(el("div", "banner fail", "⚠️ Збій під час останнього запуску: " + data.збій));
+  if (data.ревізор) box.append(el("div", "banner " + (data.ревізор.гаразд ? "ok" : "fail"), data.ревізор.текст));
 }
 
 function card(f) {

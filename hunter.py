@@ -30,6 +30,7 @@ CHECKED = os.path.join(HERE, "data", "checked.json")
 RIA_MEMORY = os.path.join(HERE, "data", "ria_memory.json")
 FINDS = os.path.join(HERE, "docs", "finds.json")
 REPORT = os.path.join(HERE, "report.txt")
+RUNS = os.path.join(HERE, "data", "runs.json")  # журнал запусків для Ревізора
 SKIP_FLAG = os.path.join(HERE, "skip.flag")  # «сьогодні вже відпрацював» -> Telegram не надсилає
 
 LEVELS = {"good": "👍 Вигідно", "top": "🔥 ТОП-вигода", "suspicious": "⚠️ Підозріло"}
@@ -182,6 +183,22 @@ def make_report(finds, stats, today, page_url, test_mode, log=None):
     return "\n".join(lines)
 
 
+def record_run(result, log=None):
+    """Дописує запуск у журнал data/runs.json (для Ревізора). Без особистих даних — лише числа."""
+    import autoria
+    now = datetime.datetime.now(datetime.timezone.utc)
+    entry = {"дата": now.date().isoformat(), "час_utc": now.strftime("%H:%M"), "результат": result,
+             "запитів": autoria.REQUESTS_MADE}
+    if log:
+        entry.update({"знайдено_пошуком": log.get("знайдено_пошуком", 0),
+                      "нових_перевірено": log.get("нових_перевірено", 0),
+                      "відкинуто": sum(log.get("відкинуто", {}).values()),
+                      "черга": log.get("відкладено_на_завтра", 0) + log.get("чекають_оцінки", 0)})
+    runs = load_json(RUNS, [])
+    runs.append(entry)
+    save_json(RUNS, runs[-400:])
+
+
 def already_done_today(today):
     """Чи був сьогодні вже успішний запуск (щоб запасний запуск не витрачав ліміт удруге)."""
     data = load_json(FINDS, {})
@@ -200,6 +217,7 @@ def main():
     if not args.test and os.environ.get("SKIP_IF_DONE") == "1" and already_done_today(today):
         print("Сьогодні агент уже успішно відпрацював — повторний запуск пропущено (ліміт не витрачено).")
         open(SKIP_FLAG, "w").close()
+        record_run("пропущено")
         return
 
     try:
@@ -218,6 +236,8 @@ def main():
         with open(REPORT, "w", encoding="utf-8") as file:
             file.write(message)
         print(message)
+        if not args.test:
+            record_run("збій")
         sys.exit(1)
 
     # У тестовому режимі не запам'ятовуємо показане, щоб тест можна було повторювати.
@@ -237,6 +257,7 @@ def main():
                       "статистика": stats, "знахідки": finds + old})
     if not args.test:
         save_json(SEEN, seen + [find["id"] for find in finds])
+        record_run("успіх", log)
 
     report = make_report(finds, stats, today, page_url, args.test, log)
     with open(REPORT, "w", encoding="utf-8") as file:

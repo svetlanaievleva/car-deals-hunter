@@ -25,7 +25,10 @@ import urllib.request
 
 BASE = "https://developers.ria.com/auto"
 SITE = "https://auto.ria.com"
-MAX_INFO_PER_RUN = 15  # подробиць за запуск (по 5 на модель): ліміт RIA ≈ 30 запитів
+# Подробиць за запуск. Звичайно 15 (≈25 запитів разом із пошуком і цінами — вкладаємось у 1000/міс).
+# Для разового розбору черги робот може передати MAX_INFO (не більше 25: годинний ліміт — 30).
+MAX_INFO_PER_RUN = min(25, int(os.environ.get("MAX_INFO") or 15))
+REQUESTS_MADE = 0  # скільки запитів до RIA зроблено за цей запуск (для Ревізора, навіть при збої)
 PAUSE_SECONDS = int(os.environ.get("RIA_PAUSE", "3"))  # пауза між запитами, щоб не перевищувати ліміт RIA
 
 
@@ -49,6 +52,8 @@ class Ria:
         for attempt in (1,):
             time.sleep(PAUSE_SECONDS)
             self.requests += 1
+            global REQUESTS_MADE
+            REQUESTS_MADE += 1
             try:
                 with urllib.request.urlopen(request, timeout=60) as answer:
                     return json.load(answer)
@@ -192,8 +197,10 @@ def fetch(config, checked, memory):
         if region is None:
             raise RuntimeError("Не знайдено регіон «Київська» в AUTO.RIA.")
 
-        per_model = max(1, MAX_INFO_PER_RUN // len(search["моделі"]))
-        for full_name in search["моделі"]:
+        left = MAX_INFO_PER_RUN
+        for number, full_name in enumerate(search["моделі"]):
+            # Невикористаний бюджет попередньої моделі переходить до наступних.
+            per_model = left // (len(search["моделі"]) - number)
             try:
                 if full_name not in ids_memory:
                     mark_name, model_name = full_name.split(" ", 1)
@@ -227,9 +234,9 @@ def fetch(config, checked, memory):
                     if auto_id in checked:
                         continue
                     if budget <= 0:
-                        log["відкладено_на_завтра"] += 1
-                        continue
+                        break
                     budget -= 1
+                    left -= 1
                     info = ria.get("/info", {"auto_id": auto_id}, missing_ok=True)
                     if info is None:  # оголошення вже зняли
                         checked[auto_id] = "зняте"
@@ -244,6 +251,7 @@ def fetch(config, checked, memory):
                         log["відкинуто"][reason] = log["відкинуто"].get(reason, 0) + 1
                         continue
                     candidates[ad["id"]] = ad  # не загубиться, навіть якщо далі буде збій
+                log["відкладено_на_завтра"] += sum(1 for i in ids if i not in checked)
             except RateLimited:
                 raise
             except Exception as error:  # збій однієї моделі — пишемо і йдемо далі

@@ -17,6 +17,10 @@ on:
         description: "Запустити, навіть якщо сьогодні вже був успішний запуск"
         type: boolean
         default: true
+      max_info:
+        description: "Скільки оголошень перевірити (звичайно 15; для розбору черги — до 25)"
+        type: string
+        default: "15"
   schedule:
     - cron: "47 5 * * *"   # 07:47 за Києвом: «некругла» хвилина, бо о :00 GitHub часто пропускає запуски
 
@@ -43,15 +47,20 @@ jobs:
         env:
           PAGE_URL: https://svetlanaievleva.github.io/car-deals-hunter/
           AUTO_RIA_API_KEY: ${{ secrets.AUTO_RIA_API_KEY }}
+          MAX_INFO: ${{ inputs.max_info || '15' }}
           SKIP_IF_DONE: ${{ (github.event_name == 'schedule' || inputs.force == false) && '1' || '0' }}
         run: python3 hunter.py
+
+      - name: 3б. Ревізор перевіряє роботу (без запитів до AUTO.RIA)
+        if: always() && hashFiles('skip.flag') == ''
+        run: python3 revizor.py
 
       - name: 3а. Запам'ятати перевірене (щоб завтра не було дублів)
         if: always()
         run: |
           git config user.name "car-deals-hunter-bot"
           git config user.email "svetlanaievleva@users.noreply.github.com"
-          for f in data/seen.json data/checked.json data/ria_memory.json docs/finds.json; do
+          for f in data/seen.json data/checked.json data/ria_memory.json data/runs.json docs/finds.json; do
             [ -f "$f" ] && git add "$f"
           done
           git diff --cached --quiet || (git commit -m "Мисливець: дані за $(date +%F)" && git push)

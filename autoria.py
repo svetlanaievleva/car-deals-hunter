@@ -189,6 +189,7 @@ def fetch(config, checked, memory):
         price_memory[key_price] = saved
         return saved
 
+    waiting = {}  # модель → номери з пошуку
     try:
         if "регіон" not in ids_memory:
             states = ria.get("/states")
@@ -196,6 +197,31 @@ def fetch(config, checked, memory):
         region = ids_memory["регіон"]
         if region is None:
             raise RuntimeError("Не знайдено регіон «Київська» в AUTO.RIA.")
+
+        def check_ids(full_name, ids, budget):
+            """Перевіряє до budget нових оголошень моделі. Повертає, скільки запитів витрачено."""
+            spent = 0
+            for auto_id in ids:
+                if auto_id in checked:
+                    continue
+                if spent >= budget:
+                    break
+                spent += 1
+                info = ria.get("/info", {"auto_id": auto_id}, missing_ok=True)
+                if info is None:  # оголошення вже зняли
+                    checked[auto_id] = "зняте"
+                    continue
+                if "photoData" not in info:
+                    log["без_фото"] += 1
+                ad = convert(info, full_name)
+                log["нових_перевірено"] += 1
+                reason = fits(ad, search)
+                checked[auto_id] = reason or "підходить"
+                if reason:
+                    log["відкинуто"][reason] = log["відкинуто"].get(reason, 0) + 1
+                    continue
+                candidates[ad["id"]] = ad  # не загубиться, навіть якщо далі буде збій
+            return spent
 
         left = MAX_INFO_PER_RUN
         for number, full_name in enumerate(search["моделі"]):
@@ -229,39 +255,33 @@ def fetch(config, checked, memory):
                 ids = [str(i) for i in found.get("ids") or []]
                 log["знайдено_пошуком"] += found.get("count") or len(ids)
 
-                budget = per_model
-                for auto_id in ids:
-                    if auto_id in checked:
-                        continue
-                    if budget <= 0:
-                        break
-                    budget -= 1
-                    left -= 1
-                    info = ria.get("/info", {"auto_id": auto_id}, missing_ok=True)
-                    if info is None:  # оголошення вже зняли
-                        checked[auto_id] = "зняте"
-                        continue
-                    if "photoData" not in info:
-                        log["без_фото"] += 1
-                    ad = convert(info, full_name)
-                    log["нових_перевірено"] += 1
-                    reason = fits(ad, search)
-                    checked[auto_id] = reason or "підходить"
-                    if reason:
-                        log["відкинуто"][reason] = log["відкинуто"].get(reason, 0) + 1
-                        continue
-                    candidates[ad["id"]] = ad  # не загубиться, навіть якщо далі буде збій
-                log["відкладено_на_завтра"] += sum(1 for i in ids if i not in checked)
+                waiting[full_name] = ids
+                left -= check_ids(full_name, ids, per_model)
             except RateLimited:
                 raise
             except Exception as error:  # збій однієї моделі — пишемо і йдемо далі
                 log["помилки"].append(f"{full_name}: {error}")
+
+        # Добір: якщо в одних моделей черга скінчилась, залишок бюджету йде іншим
+        # (раніше він переходив лише до наступних моделей, а не до попередніх).
+        for full_name, ids in waiting.items():
+            if left <= 0:
+                break
+            try:
+                left -= check_ids(full_name, ids, left)
+            except RateLimited:
+                raise
+            except Exception as error:
+                log["помилки"].append(f"{full_name} (добір): {error}")
 
         # Ринкові ціни для всіх кандидатів (і сьогоднішніх, і відкладених раніше).
         for model_year in sorted({(ad["модель"], ad["рік"]) for ad in candidates.values()}):
             price_for(*model_year)
     except RateLimited:
         log["ліміт_RIA"] = True
+
+    # Черга на завтра: усе знайдене пошуком, що ще не перевірено.
+    log["відкладено_на_завтра"] = sum(1 for ids in waiting.values() for i in ids if i not in checked)
 
     # Оцінюємо кандидатів, для яких уже є ринкова ціна; решта чекає наступного запуску.
     listings, prices, have = [], [], set()

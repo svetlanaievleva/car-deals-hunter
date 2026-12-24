@@ -164,6 +164,20 @@ class TestReliability(unittest.TestCase):
         self.assertEqual([ad["id"] for ad in listings], ["ria-1"])
         self.assertEqual(self.memory["кандидати"], {})
 
+    def test_20_zalyshok_limitu_ne_propadaie(self):
+        """Черга лише в першої моделі -> увесь денний ліміт іде на неї (помилка 24.12: перевірено 11 з 22)"""
+        class OneModelQueue(FakeRia):
+            def get(self, path, params=None, missing_ok=False):
+                if path == "/search":
+                    self.requests += 1
+                    ids = list(range(1, 41)) if params["model_id[0]"] == 241 else []
+                    return {"result": {"search_result": {"ids": ids, "count": len(ids)}}}
+                return super().get(path, params, missing_ok)
+        self.autoria.Ria = OneModelQueue(self.sample)
+        listings, prices, log = self.autoria.fetch(CONFIG, {}, self.memory)
+        self.assertEqual(log["нових_перевірено"], self.autoria.MAX_INFO_PER_RUN)
+        self.assertEqual(log["відкладено_на_завтра"], 40 - self.autoria.MAX_INFO_PER_RUN)
+
     def test_13_dopys_telegram(self):
         """Пост про знахідку: ціна, знижка, ризики, посилання, без імен і телефонів"""
         import send_telegram

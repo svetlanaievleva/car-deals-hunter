@@ -261,6 +261,9 @@ def main():
     # Після зміни умов пошуку (25.12) знахідки старих моделей зі сторінки прибираємо.
     current = {m["назва"] for m in config["пошук"]["моделі"]}
     old = [f for f in old if f.get("модель") in current]
+    # Рішення 25.12: прибрати зі сторінки авто «не на ходу / на запчастини / невідремонтовані».
+    bad = config["пошук"].get("відсіювати_стан", [])
+    old = [f for f in old if not any(w in " ".join(f.get("примітки", [])).lower() for w in bad)]
     for find in finds:
         find["нове_сьогодні"] = True
         find["дата"] = today

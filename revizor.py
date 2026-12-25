@@ -92,6 +92,11 @@ def check_math(finds, config):
     stale = [f["id"] for f in finds.get("знахідки", []) if models and f.get("модель") not in models]
     if stale:
         problems.append(f"🧮 на сторінці знахідки моделей, яких немає в умовах пошуку: {len(stale)}")
+    bad = config.get("пошук", {}).get("відсіювати_стан", [])
+    broken = [f["id"] for f in finds.get("знахідки", [])
+              if bad and any(w in " ".join(f.get("примітки", [])).lower() for w in bad)]
+    if broken:
+        problems.append(f"🧮 на сторінці авто «не на ходу / невідремонтовані», хоча їх відсіюємо: {len(broken)}")
     return problems
 
 

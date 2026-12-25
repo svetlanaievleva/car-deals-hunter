@@ -124,10 +124,16 @@ def convert(info, model_name):
         "за_кордоном": bool(bar.get("abroad")),
         "продано": bool(auto.get("isSold")),
         "мітки": notes,
+        "стан": condition.get("title") or "",
     }
 
 
-def fits(ad, model):
+def bad_condition(text, words):
+    """Стан, який Світлана вирішила не показувати (25.12): не на ходу, на запчастини, невідремонтовані пошкодження."""
+    return any(word in (text or "").lower() for word in words)
+
+
+def fits(ad, model, bad_words=()):
     """Чи підходить оголошення під умови моделі з config.json. Повертає причину відмови або None."""
     if ad["продано"]:
         return "продано"
@@ -143,6 +149,8 @@ def fits(ad, model):
         return "пальне"
     if ad["нерозмитнене"] or ad["за_кордоном"]:
         return "не розмитнене / за кордоном"
+    if bad_condition(ad.get("стан"), bad_words):
+        return "не на ходу / невідремонтоване"
     return None
 
 
@@ -230,7 +238,7 @@ def fetch(config, checked, memory):
                     log["без_фото"] += 1
                 ad = convert(info, full_name)
                 log["нових_перевірено"] += 1
-                reason = fits(ad, by_name[full_name])
+                reason = fits(ad, by_name[full_name], search.get("відсіювати_стан", ()))
                 checked[auto_id] = reason or "підходить"
                 if reason:
                     log["відкинуто"][reason] = log["відкинуто"].get(reason, 0) + 1
@@ -297,8 +305,9 @@ def fetch(config, checked, memory):
                 log["помилки"].append(f"{full_name} (добір): {error}")
 
         # Ринкові ціни для всіх кандидатів (і сьогоднішніх, і відкладених раніше).
-        # Кандидати старих моделей (до зміни умов) більше не цікаві.
-        for ad_id in [i for i, ad in candidates.items() if ad["модель"] not in by_name]:
+        # Кандидати старих моделей (до зміни умов) і з відсіяним станом більше не цікаві.
+        for ad_id in [i for i, ad in candidates.items() if ad["модель"] not in by_name
+                      or bad_condition(ad.get("стан"), search.get("відсіювати_стан", ()))]:
             del candidates[ad_id]
         for model_year in sorted({(ad["модель"], ad["рік"]) for ad in candidates.values()}):
             price_for(*model_year)

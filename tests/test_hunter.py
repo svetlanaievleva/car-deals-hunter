@@ -1,5 +1,5 @@
 """
-Тести агента — 6 перевірок з ТЗ (розділ 7) + 2 додаткові + 8 для AUTO.RIA і Telegram + 5 для Ревізора + 2 для умов 25.12.
+Тести агента — 6 перевірок з ТЗ (розділ 7) + 2 додаткові + 8 для AUTO.RIA і Telegram + 5 для Ревізора + 3 для умов 25.12.
 Запуск:  python3 -m unittest discover tests -v
 """
 
@@ -115,6 +115,16 @@ class TestAutoRia(unittest.TestCase):
         info["autoInfoBar"]["custom"] = True
         self.assertEqual(self.autoria.fits(self.autoria.convert(info, "Ford Kuga"), self.search),
                          "не розмитнене / за кордоном")
+
+    def test_23_ne_na_khodu_vidsiv(self):
+        """Рішення 25.12: «не на ходу / на запчастини» і «невідремонтовані» — відсіюються; відремонтовані — ні"""
+        bad = CONFIG["пошук"]["відсіювати_стан"]
+        for title, reason in (("Не на ходу / На запчастини", "не на ходу / невідремонтоване"),
+                              ("Невідремонтовані пошкодження", "не на ходу / невідремонтоване"),
+                              ("Професійно відремонтовані пошкодження", None)):
+            info = json.loads(json.dumps(self.info))
+            info["technicalCondition"] = {"id": 3, "title": title}
+            self.assertEqual(self.autoria.fits(self.autoria.convert(info, "Ford Kuga"), self.search, bad), reason)
 
     def test_22_megane_3_pokolinnia(self):
         """Megane 3: 2008–2016 і до 7 000 $ — 2017 рік (вже Megane 4) і 7 500 $ відсіюються"""

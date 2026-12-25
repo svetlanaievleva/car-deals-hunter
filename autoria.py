@@ -127,19 +127,19 @@ def convert(info, model_name):
     }
 
 
-def fits(ad, search):
-    """Чи підходить оголошення під умови ТЗ. Повертає причину відмови або None."""
+def fits(ad, model):
+    """Чи підходить оголошення під умови моделі з config.json. Повертає причину відмови або None."""
     if ad["продано"]:
         return "продано"
-    if not ad["рік"] or ad["рік"] < search["рік_від"]:
+    if not ad["рік"] or ad["рік"] < model["рік_від"] or ad["рік"] > model.get("рік_до", 9999):
         return "рік"
-    if not ad["ціна_usd"] or ad["ціна_usd"] > search["бюджет_usd"]:
+    if not ad["ціна_usd"] or ad["ціна_usd"] > model["бюджет_usd"]:
         return "ціна"
-    if ad["пробіг_км"] is None or ad["пробіг_км"] > search["пробіг_до_км"]:
+    if model.get("пробіг_до_км") and (ad["пробіг_км"] is None or ad["пробіг_км"] > model["пробіг_до_км"]):
         return "пробіг"
-    if not any(word in ad["коробка"].lower() for word in AUTOMATIC):
+    if model.get("коробка") == "автомат" and not any(word in ad["коробка"].lower() for word in AUTOMATIC):
         return "коробка"
-    if not ad["пальне"].lower().startswith("бензин"):
+    if model.get("пальне") and not ad["пальне"].lower().startswith(model["пальне"]):
         return "пальне"
     if ad["нерозмитнене"] or ad["за_кордоном"]:
         return "не розмитнене / за кордоном"
@@ -156,7 +156,7 @@ def fetch(config, checked, memory):
       «кандидати»  — оголошення, що підійшли за ТЗ, але ще не оцінені (немає ринкової ціни
                      або вичерпано ліміт). Вони НЕ губляться: їх оцінять наступного запуску.
     Ліміт RIA (безкоштовний тариф): 30 запитів/год, 1000 на 30 днів.
-    Тому: на модель — 1 пошук з фільтрами і до MAX_INFO_PER_RUN/3 подробиць.
+    Тому: на модель — 1 пошук з фільтрами; подробиць — до MAX_INFO_PER_RUN на всі моделі разом.
     Збій однієї моделі не зупиняє інші; ліміт — повертає те, що встигла, без аварії.
     """
     import datetime
@@ -172,14 +172,20 @@ def fetch(config, checked, memory):
     price_memory = memory.setdefault("ціни", {})
     candidates = memory.setdefault("кандидати", {})
 
+    by_name = {m["назва"]: m for m in search["моделі"]}
+
     def price_for(full_name, year):
-        """Ринкова ціна з пам'яті (до 7 днів) або з AUTO.RIA. Немає даних -> None."""
+        """Ринкова ціна з пам'яті (до 7 днів) або з AUTO.RIA. Немає даних -> None.
+        Для моделі з кузовом (Megane універсал) — середня саме для цього кузова."""
         key_price = f"{full_name}|{year}"
         saved = price_memory.get(key_price)
         if saved and (today - datetime.date.fromisoformat(saved["дата"])).days < 7:
             return saved
         mark, model = ids_memory[full_name]
-        avg = ria.get("/average_price", {"marka_id": mark, "model_id": model, "yers": year}, missing_ok=True)
+        params = {"marka_id": mark, "model_id": model, "yers": year}
+        if by_name.get(full_name, {}).get("кузов"):
+            params["body_id"] = body_id(by_name[full_name]["кузов"])
+        avg = ria.get("/average_price", params, missing_ok=True)
         mean = (avg or {}).get("interQuartileMean") or (avg or {}).get("arithmeticMean")
         if not mean:
             # Запам'ятовуємо «немає даних» на 7 днів, щоб не витрачати запити щодня.
@@ -188,6 +194,15 @@ def fetch(config, checked, memory):
         saved = {"середня_usd": round(mean), "оголошень": avg.get("total", 0), "дата": today.isoformat()}
         price_memory[key_price] = saved
         return saved
+
+    def body_id(name):
+        """Номер кузова AUTO.RIA (Універсал = 2 за пробою 25.12), пам'ятається."""
+        bodies = ids_memory.setdefault("кузови", {})
+        if name not in bodies:
+            bodies[name] = find_value(ria.get("/categories/1/bodystyles"), name)
+            if bodies[name] is None:
+                raise RuntimeError(f"не знайдено кузов «{name}» в AUTO.RIA")
+        return bodies[name]
 
     waiting = {}  # модель → номери з пошуку
     try:
@@ -215,7 +230,7 @@ def fetch(config, checked, memory):
                     log["без_фото"] += 1
                 ad = convert(info, full_name)
                 log["нових_перевірено"] += 1
-                reason = fits(ad, search)
+                reason = fits(ad, by_name[full_name])
                 checked[auto_id] = reason or "підходить"
                 if reason:
                     log["відкинуто"][reason] = log["відкинуто"].get(reason, 0) + 1
@@ -224,12 +239,13 @@ def fetch(config, checked, memory):
             return spent
 
         left = MAX_INFO_PER_RUN
-        for number, full_name in enumerate(search["моделі"]):
+        for number, model_cfg in enumerate(search["моделі"]):
+            full_name = model_cfg["назва"]
             # Невикористаний бюджет попередньої моделі переходить до наступних.
             per_model = left // (len(search["моделі"]) - number)
             try:
                 if full_name not in ids_memory:
-                    mark_name, model_name = full_name.split(" ", 1)
+                    mark_name, model_name = model_cfg["марка"], model_cfg["модель"]
                     if "марки" not in memory:
                         memory["марки"] = ria.get("/categories/1/marks")
                     mark = find_value(memory["марки"], mark_name)
@@ -240,17 +256,23 @@ def fetch(config, checked, memory):
                     ids_memory[full_name] = [mark, model]
                 mark, model = ids_memory[full_name]
 
-                result = ria.get("/search", {
+                params = {
                     "category_id": 1, "marka_id[0]": mark, "model_id[0]": model,
-                    "s_yers[0]": search["рік_від"], "price_do": search["бюджет_usd"], "currency": 1,
+                    "s_yers[0]": model_cfg["рік_від"], "price_do": model_cfg["бюджет_usd"], "currency": 1,
                     "state[0]": region, "countpage": 100, "order_by": 2,  # спершу дешевші
-                    # Фільтри перевірено пробою 23.12.2026 (Fusion: 324 → 87 з пробігом ≤150 тис.):
-                    "raceTo": search["пробіг_до_км"] // 1000,   # пробіг, тис. км
-                    "type[0]": 1,                                 # пальне: бензин
-                    # коробка: 2 = автомат (перевірено); 3–5 — інші автоматичні типи, точно не перевірено,
-                    # тому остаточну перевірку коробки все одно робить fits().
-                    "gearbox[0]": 2, "gearbox[1]": 3, "gearbox[2]": 4, "gearbox[3]": 5,
-                })
+                }
+                # Фільтри перевірено пробами 23.12 і 25.12.2026; остаточну перевірку все одно робить fits().
+                if model_cfg.get("рік_до"):
+                    params["po_yers[0]"] = model_cfg["рік_до"]
+                if model_cfg.get("пробіг_до_км"):
+                    params["raceTo"] = model_cfg["пробіг_до_км"] // 1000   # тис. км
+                if model_cfg.get("кузов"):
+                    params["body_id[0]"] = body_id(model_cfg["кузов"])
+                if model_cfg.get("пальне") == "бензин":
+                    params["type[0]"] = 1
+                if model_cfg.get("коробка") == "автомат":  # 2 = автомат (перевірено); 3–5 — інші автоматичні
+                    params.update({"gearbox[0]": 2, "gearbox[1]": 3, "gearbox[2]": 4, "gearbox[3]": 5})
+                result = ria.get("/search", params)
                 found = ((result or {}).get("result") or {}).get("search_result") or {}
                 ids = [str(i) for i in found.get("ids") or []]
                 log["знайдено_пошуком"] += found.get("count") or len(ids)
@@ -275,6 +297,9 @@ def fetch(config, checked, memory):
                 log["помилки"].append(f"{full_name} (добір): {error}")
 
         # Ринкові ціни для всіх кандидатів (і сьогоднішніх, і відкладених раніше).
+        # Кандидати старих моделей (до зміни умов) більше не цікаві.
+        for ad_id in [i for i, ad in candidates.items() if ad["модель"] not in by_name]:
+            del candidates[ad_id]
         for model_year in sorted({(ad["модель"], ad["рік"]) for ad in candidates.values()}):
             price_for(*model_year)
     except RateLimited:

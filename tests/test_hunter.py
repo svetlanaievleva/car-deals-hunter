@@ -1,5 +1,5 @@
 """
-Тести агента — 6 перевірок з ТЗ (розділ 7) + 2 додаткові + 6 для AUTO.RIA і Telegram + 5 для Ревізора.
+Тести агента — 6 перевірок з ТЗ (розділ 7) + 2 додаткові + 8 для AUTO.RIA і Telegram + 5 для Ревізора + 2 для умов 25.12.
 Запуск:  python3 -m unittest discover tests -v
 """
 
@@ -12,6 +12,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import hunter  # noqa: E402
 
 CONFIG = hunter.load_json(hunter.CONFIG, {})
+# Для перевірки рівнів ТЗ (👍/🔥/⚠️) — без порогу публікації «тільки найвигідніші».
+CONFIG_ALL = dict(CONFIG, публікувати_від_відсотків=0)
+KUGA, MEGANE = CONFIG["пошук"]["моделі"]
 LISTINGS, PRICES = hunter.source_test()
 
 
@@ -21,7 +24,7 @@ def find(finds, ad_id):
 
 class TestHunter(unittest.TestCase):
     def setUp(self):
-        self.finds, self.stats = hunter.analyse(LISTINGS, PRICES, CONFIG, set())
+        self.finds, self.stats = hunter.analyse(LISTINGS, PRICES, CONFIG_ALL, set())
 
     def test_1_vyhidno_15_25(self):
         """t1: на 18% дешевше -> 👍 Вигідно"""
@@ -50,7 +53,7 @@ class TestHunter(unittest.TestCase):
     def test_6_povtor_ne_pokazuiemo(self):
         """Друге коло: вже показане оголошення не повторюється"""
         seen = {f["id"] for f in self.finds}
-        second, stats = hunter.analyse(LISTINGS, PRICES, CONFIG, seen)
+        second, stats = hunter.analyse(LISTINGS, PRICES, CONFIG_ALL, seen)
         self.assertEqual(second, [])
         self.assertEqual(stats["повтори"], len(seen))
 
@@ -62,6 +65,16 @@ class TestHunter(unittest.TestCase):
         """t6: ринкова ціна з 4 оголошень -> позначка «ринкова ціна неточна»"""
         notes = " ".join(find(self.finds, "t6")["примітки"])
         self.assertIn("ринкова ціна неточна", notes)
+
+    def test_21_tilky_naivyhidnishi(self):
+        """Умова 25.12 «тільки найвигідніші»: 👍 (18%) не публікуємо, але рахуємо; 🔥 і ⚠️ лишаються"""
+        finds, stats = hunter.analyse(LISTINGS, PRICES, CONFIG, set())
+        self.assertIsNone(find(finds, "t1"))
+        goods = sum(1 for f in self.finds if f["рівень"] == "good")
+        self.assertEqual(stats["нижче_порогу"], goods)
+        self.assertEqual(find(finds, "t2")["рівень"], "top")
+        self.assertEqual(find(finds, "t3")["рівень"], "suspicious")
+        self.assertIn(f"не публікуємо: {goods}", hunter.make_report(finds, stats, "2026-12-25", "", False))
 
 
 class TestAutoRia(unittest.TestCase):
@@ -77,7 +90,7 @@ class TestAutoRia(unittest.TestCase):
             "autoInfoBar": {"damage": True, "custom": False, "abroad": False},
             "technicalCondition": {"id": 2, "title": "Професійно відремонтовані пошкодження"},
         }
-        self.search = CONFIG["пошук"]
+        self.search = KUGA
 
     def test_9_mitky_ryzyku_i_ssha(self):
         """Позначка «пошкоджене», стан і згадка США потрапляють у мітки"""
@@ -88,17 +101,30 @@ class TestAutoRia(unittest.TestCase):
         self.assertIsNone(self.autoria.fits(ad, self.search))
 
     def test_10_vidsiv_za_tz(self):
-        """Механіка, дизель, нерозмитнене, великий пробіг — відсіюються"""
-        for field, value, reason in (("gearboxName", "Ручна / Механіка", "коробка"),
-                                     ("fuelName", "Дизель, 2.0 л.", "пальне"),
-                                     ("raceInt", 200, "пробіг")):
+        """Умови 25.12: старий рік, дорожче бюджету, пробіг понад 250 тис., нерозмитнене — відсіюються;
+        дизель і механіка тепер підходять (пальне й коробку не обмежуємо)"""
+        for field, value, reason in (("year", 2013, "рік"), ("raceInt", 260, "пробіг"),
+                                     ("gearboxName", "Ручна / Механіка", None), ("fuelName", "Дизель, 2.0 л.", None)):
             info = json.loads(json.dumps(self.info))
             info["autoData"][field] = value
-            self.assertEqual(self.autoria.fits(self.autoria.convert(info, "Ford Fusion"), self.search), reason)
+            self.assertEqual(self.autoria.fits(self.autoria.convert(info, "Ford Kuga"), self.search), reason)
+        info = json.loads(json.dumps(self.info), )
+        info["USD"] = 12500
+        self.assertEqual(self.autoria.fits(self.autoria.convert(info, "Ford Kuga"), self.search), "ціна")
         info = json.loads(json.dumps(self.info))
         info["autoInfoBar"]["custom"] = True
-        self.assertEqual(self.autoria.fits(self.autoria.convert(info, "Ford Fusion"), self.search),
+        self.assertEqual(self.autoria.fits(self.autoria.convert(info, "Ford Kuga"), self.search),
                          "не розмитнене / за кордоном")
+
+    def test_22_megane_3_pokolinnia(self):
+        """Megane 3: 2008–2016 і до 7 000 $ — 2017 рік (вже Megane 4) і 7 500 $ відсіюються"""
+        info = json.loads(json.dumps(self.info))
+        info["USD"], info["autoData"]["year"] = 6500, 2012
+        self.assertIsNone(self.autoria.fits(self.autoria.convert(info, MEGANE["назва"]), MEGANE))
+        info["autoData"]["year"] = 2017
+        self.assertEqual(self.autoria.fits(self.autoria.convert(info, MEGANE["назва"]), MEGANE), "рік")
+        info["autoData"]["year"], info["USD"] = 2012, 7500
+        self.assertEqual(self.autoria.fits(self.autoria.convert(info, MEGANE["назва"]), MEGANE), "ціна")
 
 
 class FakeRia:
@@ -133,8 +159,8 @@ class TestReliability(unittest.TestCase):
         sample = TestAutoRia()
         sample.setUp()
         self.sample = sample.info
-        self.memory = {"номери": {"регіон": 10, "Ford Fusion": [24, 241], "Toyota Camry": [79, 698],
-                                  "Hyundai Sonata": [29, 295]}, "ціни": {}}
+        self.memory = {"номери": {"регіон": 10, "Ford Kuga": [24, 2874], MEGANE["назва"]: [62, 586],
+                                  "кузови": {"Універсал": 2}}, "ціни": {}}
         os.environ["AUTO_RIA_API_KEY"] = "test"
         self.saved_ria, self.saved_pause = autoria.Ria, autoria.PAUSE_SECONDS
 
@@ -147,7 +173,7 @@ class TestReliability(unittest.TestCase):
         listings, prices, log = self.autoria.fetch(CONFIG, {}, self.memory)
         self.assertEqual(listings, [])
         self.assertEqual(log["без_ринкової_ціни"], 1)
-        self.assertIsNone(self.memory["ціни"]["Ford Fusion|2017"]["середня_usd"])
+        self.assertIsNone(self.memory["ціни"]["Ford Kuga|2017"]["середня_usd"])
 
     def test_12_kandydat_ne_hubytsia_pry_limiti(self):
         """Ліміт перед ринковою ціною -> оголошення чекає в «кандидатах», завтра оціниться"""
@@ -157,7 +183,7 @@ class TestReliability(unittest.TestCase):
         self.assertTrue(log["ліміт_RIA"])
         self.assertIn("ria-1", self.memory["кандидати"])
         # Наступного дня ціна вже є -> оголошення оцінюється, повторного запиту подробиць немає
-        self.memory["ціни"]["Ford Fusion|2017"] = {"середня_usd": 12000, "оголошень": 200,
+        self.memory["ціни"]["Ford Kuga|2017"] = {"середня_usd": 12000, "оголошень": 200,
                                                    "дата": __import__("datetime").date.today().isoformat()}
         self.autoria.Ria = FakeRia(self.sample)
         listings, prices, log = self.autoria.fetch(CONFIG, checked, self.memory)
@@ -170,7 +196,7 @@ class TestReliability(unittest.TestCase):
             def get(self, path, params=None, missing_ok=False):
                 if path == "/search":
                     self.requests += 1
-                    ids = list(range(1, 41)) if params["model_id[0]"] == 241 else []
+                    ids = list(range(1, 41)) if params["model_id[0]"] == 2874 else []
                     return {"result": {"search_result": {"ids": ids, "count": len(ids)}}}
                 return super().get(path, params, missing_ok)
         self.autoria.Ria = OneModelQueue(self.sample)
@@ -206,7 +232,7 @@ class TestRevizor(unittest.TestCase):
         self.r, self.dt = revizor, datetime
         self.today = datetime.date(2026, 12, 25)
         self.morning = datetime.datetime(2026, 12, 25, 5, 50, tzinfo=datetime.timezone.utc)
-        self.good = {"id": "ria-1", "ціна_usd": 7500, "середня_usd": 12065, "знижка_відсотків": 37.8,
+        self.good = {"id": "ria-1", "модель": "Ford Kuga", "ціна_usd": 7500, "середня_usd": 12065, "знижка_відсотків": 37.8,
                      "рівень": "top"}
         self.runs = [{"дата": "2026-12-24", "час_utc": "05:50", "результат": "успіх", "запитів": 25},
                      {"дата": "2026-12-25", "час_utc": "05:50", "результат": "успіх", "запитів": 25,

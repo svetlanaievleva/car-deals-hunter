@@ -123,6 +123,10 @@ def analyse(listings, prices, config, seen_ids):
         else:
             stats["звичайна_ціна"] += 1
             continue
+        # «Тільки найвигідніші»: нижче порогу публікації — лише рахуємо у звіті.
+        if discount < config.get("публікувати_від_відсотків", 0):
+            stats["нижче_порогу"] = stats.get("нижче_порогу", 0) + 1
+            continue
 
         risks = contains_any(ad.get("опис", ""), config["слова_ризику"])
         notes = []
@@ -151,6 +155,7 @@ def analyse(listings, prices, config, seen_ids):
             "примітки": notes,
         })
 
+    stats["поріг"] = config.get("публікувати_від_відсотків", 0)
     return finds, stats
 
 
@@ -167,6 +172,8 @@ def make_report(finds, stats, today, page_url, test_mode, log=None):
                      + (f" (не підійшли за ТЗ: {rejected})" if rejected else ""))
     lines.append(f"Оцінено за ринковою ціною: {stats['перевірено']}")
     lines.append(f"Знайдено: 👍 {count['good']}  🔥 {count['top']}  ⚠️ {count['suspicious']}")
+    if stats.get("нижче_порогу"):
+        lines.append(f"Вигідні, але не найвигідніші (знижка менше {stats.get('поріг', 25)}%) — не публікуємо: {stats['нижче_порогу']}")
     lines.append(f"Відсіяно: стоп-слова {stats['стоп_слова']}, перекупи {stats['перекупи']}, повтори {stats['повтори']}")
     if log:
         if log.get("без_ринкової_ціни"):
@@ -251,6 +258,9 @@ def main():
     old = load_json(FINDS, {}).get("знахідки", []) if not args.test else []
     # Старі знахідки — лише справжні (id AUTO.RIA «ria-…»), тестові ніколи не змішуємо зі справжніми.
     old = [f for f in old if str(f.get("id", "")).startswith("ria-")]
+    # Після зміни умов пошуку (25.12) знахідки старих моделей зі сторінки прибираємо.
+    current = {m["назва"] for m in config["пошук"]["моделі"]}
+    old = [f for f in old if f.get("модель") in current]
     for find in finds:
         find["нове_сьогодні"] = True
         find["дата"] = today

@@ -86,6 +86,12 @@ def check_math(finds, config):
                  "good" if discount >= levels["вигідно_від"] else None)
         if abs(discount - f["знижка_відсотків"]) > 0.1 or level != f["рівень"]:
             problems.append(f"🧮 {f['id']}: знижка/рівень не збігаються з перерахунком ({discount}%)")
+        elif f.get("нове_сьогодні") and discount < config.get("публікувати_від_відсотків", 0):
+            problems.append(f"🧮 {f['id']}: знижка {discount}% нижче порогу публікації")
+    models = {m["назва"] for m in config.get("пошук", {}).get("моделі", [])}
+    stale = [f["id"] for f in finds.get("знахідки", []) if models and f.get("модель") not in models]
+    if stale:
+        problems.append(f"🧮 на сторінці знахідки моделей, яких немає в умовах пошуку: {len(stale)}")
     return problems
 
 
